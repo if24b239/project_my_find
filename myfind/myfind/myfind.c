@@ -1,3 +1,4 @@
+#define _GNU_SOURCE
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -13,7 +14,19 @@
 #include <string.h>
 #include <sys/stat.h>
 
-#define MAX_FILENAME_LENGTH 256
+
+#define MAX_FILES 256
+#define MAX_FOUND_FILES 1024
+#define MAX_OUTPUTLINE_LENGTH 9 + PATH_MAX + FILENAME_MAX // pid max length (32768) and two times ": "
+
+// adds a line to the output buffer
+void add_to_buffer(char* buffer[], int* count, const char* line) {
+    if (*count < MAX_FOUND_FILES) {
+        buffer[(*count)++] = strdup(line);
+    } else {
+        fprintf(stderr, "Output buffer full, cannot add more lines.\n");
+    }
+}
 
 //check whether filename matches search criteria (especially if case_insensitive)
 bool matches(const char *filename, const char *search, bool case_insensitive) 
@@ -45,12 +58,12 @@ void search_directory(const char *dir_path, const char *filename, bool case_inse
                 printf("%d: %s: %s\n", getpid(), filename, full_path);
             }
         } else if (entry->d_type == DT_DIR) { //directory
-            if (strcmp(entry->d_name, ".") != 0 && strcmp(entry->d_name, "..") != 0) //chk if current or parent directory
-            {
-                char new_path[PATH_MAX];
-                snprintf(new_path, sizeof(new_path), "%s/%s", dir_path, entry->d_name);
-                search_directory(new_path, filename, case_insensitive); //recursive function calls
-            }
+            if (strcmp(entry->d_name, ".") != 0 && strcmp(entry->d_name, "..") == 0) continue;//chk if current or parent directory
+            
+            char new_path[PATH_MAX];
+            snprintf(new_path, sizeof(new_path), "%s/%s", dir_path, entry->d_name);
+            search_directory(new_path, filename, case_insensitive); //recursive function calls
+            
         }
     }
     closedir(dp);
@@ -62,8 +75,10 @@ int main(int argc, char *argv[]) {
     bool case_insensitive = false;
 
     char *search_path = NULL;
-    char *filenames[MAX_FILENAME_LENGTH];
+    char *file_names[MAX_FILES];
     int file_count = 0;
+
+    char *output_buffer[MAX_FOUND_FILES];
 
     //determine booleans according to options in prompt
     int opt;
@@ -78,7 +93,7 @@ int main(int argc, char *argv[]) {
                 case_insensitive = true;
                 break;
             default:    //if invalid option
-                fprintf(stderr, "Usage: %s [-R] [-i] searchpath filename1 [filename2] ... [filenameN]\n", argv[0]);
+                fprintf(stderr, "Usage: %s [-R  ] [-i] searchpath filename1 [filename2] ... [filenameN]\n", argv[0]);
                 exit(EXIT_FAILURE);
         }
     }
@@ -95,9 +110,9 @@ int main(int argc, char *argv[]) {
     //get filenames (files to search for)
     while (optind < argc) 
     {
-        if (file_count < MAX_FILENAME_LENGTH) 
+        if (file_count < MAX_FILES) 
         {
-            filenames[file_count++] = argv[optind++];
+            file_names[file_count++] = argv[optind++];
         } else {
             fprintf(stderr, "Too many filenames provided.\n");
             exit(EXIT_FAILURE);
@@ -109,9 +124,10 @@ int main(int argc, char *argv[]) {
     {
         pid_t pid = fork();
         if (pid == 0) { //child process
+            
             if (recursive) 
             {
-                search_directory(search_path, filenames[i], case_insensitive);
+                search_directory(search_path, file_names[i], case_insensitive);
             } else {
                 //if not recursive, search only in specified directory
                 DIR *dp = opendir(search_path);
@@ -123,11 +139,11 @@ int main(int argc, char *argv[]) {
                 struct dirent *entry;
                 while ((entry = readdir(dp)) != NULL) 
                 {
-                    if (entry->d_type == DT_REG && matches(entry->d_name, filenames[i], case_insensitive)) 
+                    if (entry->d_type == DT_REG && matches(entry->d_name, file_names[i], case_insensitive)) 
                     {
                         char full_path[PATH_MAX];
                         snprintf(full_path, sizeof(full_path), "%s/%s", search_path, entry->d_name);
-                        printf("%d: %s: %s\n", getpid(), filenames[i], full_path);
+                        printf("%d: %s: %s\n", getpid(), file_names[i], full_path);
                     }
                 }
                 closedir(dp);
